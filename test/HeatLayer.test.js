@@ -147,18 +147,13 @@ describe('HeatLayer', () => {
         expect(box.top - mapBox.top).toBeCloseTo(150 - 100 * 4, 3);
     });
 
-    it('follows the map on zoom events until moveend, drawing at the zoom it is scaled from', async () => {
-        // live zooms fire zoom on every frame, CSS zoom animations zoomanim at the start and zoom once at the end
+    it('follows the map on live zoom frames until moveend, drawing at the zoom it is scaled from', async () => {
+        // live zooms (flyTo, pinch) fire zoom on every frame without a CSS transition, so the box is exact
         const layer = new HeatLayer([at(100, 100)], {maxZoom: 10}).addTo(map);
         const corner = map.containerPointToLatLng([0, 0]);
         const frames = [];
-        let animTransform;
 
-        // the layer listens first, so this reads the transform it set for the end of a CSS zoom animation
-        map.on('zoomanim', () => { animTransform = layer._canvas.style.transform; });
         map.on('zoom', () => {
-            // the transform zoomanim set is where the canvas already is when the animation ends
-            if (animTransform) expect(layer._canvas.style.transform).toBe(animTransform);
             const box = layer._canvas.getBoundingClientRect();
             const mapBox = container.getBoundingClientRect();
             const {x, y} = map.latLngToContainerPoint(corner);
@@ -172,16 +167,39 @@ describe('HeatLayer', () => {
         });
         await new Promise((resolve) => {
             map.once('moveend', resolve);
-            map.setZoom(12, {animate: true});
+            map.flyTo(map.getCenter(), 12, {duration: 0.25});
         });
 
-        expect(frames.length).toBeGreaterThan(0);
+        expect(frames.length).toBeGreaterThan(1);
         for (const {dx, dy, dw, data} of frames) {
             expect(Math.abs(dx)).toBeLessThan(1);
             expect(Math.abs(dy)).toBeLessThan(1);
             expect(Math.abs(dw)).toBeLessThan(1e-3);
             expect(data).toEqual([[100, 100, 1]]);
         }
+        expect(layer._canvas.getBoundingClientRect().width).toBe(400);
+    });
+
+    it('keeps the zoomanim transform through a CSS zoom animation, drawing at the zoom it is scaled from', async () => {
+        // CSS zoom animations fire zoomanim at the start with the target view and zoom once at the end
+        const layer = new HeatLayer([at(100, 100)], {maxZoom: 10}).addTo(map);
+        let animTransform, zoomTransform, data;
+
+        // the layer listens first, so this reads the transform it set for the end of the animation
+        map.on('zoomanim', () => { animTransform = layer._canvas.style.transform; });
+        map.on('zoom', () => {
+            zoomTransform = layer._canvas.style.transform;
+            layer._redraw();
+            data = layer._heat._data.map(p => p.map(v => Math.round(v * 1e6) / 1e6));
+        });
+        await new Promise((resolve) => {
+            map.once('moveend', resolve);
+            map.setZoom(12, {animate: true});
+        });
+
+        expect(animTransform).toBeTruthy();
+        expect(zoomTransform).toBe(animTransform);
+        expect(data).toEqual([[100, 100, 1]]);
         expect(layer._canvas.getBoundingClientRect().width).toBe(400);
     });
 
